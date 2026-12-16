@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WhisperModelId } from '@open-flow/shared';
 import { labelForKeycode } from '../keycodes.js';
+import { useModelStatus } from '../useModelStatus.js';
 
 interface SidecarPermissions {
   microphone: string;
@@ -28,6 +29,7 @@ export function Status(): JSX.Element {
   const [lastHotkeyAt, setLastHotkeyAt] = useState<number | null>(null);
   const [hotkeyState, setHotkeyState] = useState<'idle' | 'pressed'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const modelStatus = useModelStatus();
   const tickRef = useRef<number | null>(null);
   const [, forceTick] = useState(0);
 
@@ -40,28 +42,27 @@ export function Status(): JSX.Element {
 
   useEffect(() => {
     void refresh();
-    void window.openFlow.sidecarPermissions.check();
     const offPerms = window.openFlow.sidecarPermissions.onUpdate((p) => setPerms(p));
+    const check = (): void => { void window.openFlow.sidecarPermissions.check(); };
+    check();
+    window.addEventListener('focus', check);
     const offHotkey = window.openFlow.hotkey.onEvent((e) => {
       setLastHotkeyAt(e.at);
       setHotkeyState(e.kind === 'pressed' ? 'pressed' : 'idle');
+      if (e.kind === 'pressed') setError(null);
     });
     const offError = window.openFlow.models.onError((e) => setError(`${e.code}: ${e.message}`));
-    const offLoaded = window.openFlow.models.onLoaded(() => {
-      void refresh();
-      setError(null);
-    });
     tickRef.current = window.setInterval(() => forceTick((t) => t + 1), 1000);
     return () => {
       offPerms();
       offHotkey();
       offError();
-      offLoaded();
+      window.removeEventListener('focus', check);
       if (tickRef.current !== null) window.clearInterval(tickRef.current);
     };
   }, []);
 
-  const installedModel = models.find((m) => m.id === settings?.model);
+  const selectedModel = models.find((m) => m.id === modelStatus?.id);
   const hotkeyLabel = settings ? labelForKeycode(settings.hotkey.keycode) : '—';
   const allGranted = perms && perms.microphone === 'granted' && perms.inputMonitoring === 'granted' && perms.accessibility === 'granted';
   const sinceLastHotkey = lastHotkeyAt ? Math.floor((Date.now() - lastHotkeyAt) / 1000) : null;
@@ -95,9 +96,9 @@ export function Status(): JSX.Element {
         </div>
         <div className="status-tile">
           <div className="eyebrow">Model</div>
-          <strong>{installedModel?.displayName ?? 'Whisper'}</strong>
-          <span className={`pill ${installedModel?.installed ? 'pill-ok' : 'pill-warn'}`}>
-            {installedModel?.installed ? 'Installed' : 'Missing'}
+          <strong>{selectedModel?.displayName ?? 'Whisper'}</strong>
+          <span className={`pill ${modelStatus?.state === 'ready' ? 'pill-ok' : 'pill-warn'}`}>
+            {modelStatus?.state === 'ready' ? 'Ready' : modelStatus?.state === 'loading' ? 'Loading' : 'Needs attention'}
           </span>
         </div>
       </section>
@@ -140,10 +141,10 @@ export function Status(): JSX.Element {
         )}
       </section>
 
-      {error && (
+      {(error || modelStatus?.state === 'error') && (
         <section className="card compact-card card-warning">
-          <strong>Model error</strong>
-          <div className="error small">{error}</div>
+          <strong>Dictation status</strong>
+          <div className="error small">{modelStatus?.state === 'error' ? modelStatus.message : error}</div>
         </section>
       )}
 

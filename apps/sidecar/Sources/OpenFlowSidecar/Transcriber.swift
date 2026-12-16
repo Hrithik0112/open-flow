@@ -22,21 +22,10 @@ enum ModelCacheError: LocalizedError {
     }
 }
 
-actor LoadLock {
-    private var inFlight = false
-    func acquire() -> Bool {
-        if inFlight { return false }
-        inFlight = true
-        return true
-    }
-    func release() { inFlight = false }
-}
-
+@MainActor
 final class Transcriber {
     private var pipe: WhisperKit?
     private var dictionary: [DictionaryRule] = []
-    private var lastProgressReported: Double = -1
-    private let loadLock = LoadLock()
     private let requiredModelEntries = [
         "AudioEncoder.mlmodelc",
         "TextDecoder.mlmodelc",
@@ -50,57 +39,47 @@ final class Transcriber {
     }
 
     func loadModel(name: String, downloadBase: String) async throws {
-        guard await loadLock.acquire() else {
-            Logger.log("loadModel skipped: another load is in flight")
-            return
-        }
-        defer { Task { await loadLock.release() } }
-
         let baseURL = URL(fileURLWithPath: downloadBase)
         Logger.log("loadModel name=\(name) downloadBase=\(baseURL.path)")
 
-        let modelFolderURL = baseURL
+        let modelRepoURL = baseURL
             .appendingPathComponent("models")
             .appendingPathComponent("argmaxinc")
             .appendingPathComponent("whisperkit-coreml")
-            .appendingPathComponent(name)
+        let modelFolderURL = modelRepoURL.appendingPathComponent(name)
+        let modelURL: URL
+        if missingEntries(in: modelFolderURL).isEmpty {
+            modelURL = modelFolderURL
+        } else {
+            try resetIncompleteModelIfNeeded(at: modelFolderURL)
+            let stagingURL = modelRepoURL.appendingPathComponent(".cache")
+            if FileManager.default.fileExists(atPath: stagingURL.path) {
+                do {
+                    try FileManager.default.removeItem(at: stagingURL)
+                } catch {
+                    throw ModelCacheError.cleanupFailed(path: stagingURL.path, underlying: error)
+                }
+            }
 
-        try resetIncompleteModelIfNeeded(at: modelFolderURL)
-
-        // Clean any stale partial-download staging area to avoid moved-source errors.
-        let stagingURL = baseURL
-            .appendingPathComponent("models")
-            .appendingPathComponent("argmaxinc")
-            .appendingPathComponent("whisperkit-coreml")
-            .appendingPathComponent(".cache")
-        if FileManager.default.fileExists(atPath: stagingURL.path) {
-            do {
-                try FileManager.default.removeItem(at: stagingURL)
-                Logger.log("removed stale staging: \(stagingURL.path)")
-            } catch {
-                Logger.log("failed to remove stale staging \(stagingURL.path): \(error)")
-                throw ModelCacheError.cleanupFailed(path: stagingURL.path, underlying: error)
+            IPC.send(.modelProgress(name: name, fraction: 0, message: "Starting download"))
+            modelURL = try await WhisperKit.download(
+                variant: name,
+                downloadBase: baseURL,
+                useBackgroundSession: false,
+                from: "argmaxinc/whisperkit-coreml",
+                token: nil
+            ) { progress in
+                IPC.send(.modelProgress(
+                    name: name,
+                    fraction: progress.fractionCompleted,
+                    message: progress.localizedDescription ?? "Downloading…"
+                ))
             }
         }
 
-        // 1. Download (or refresh) with progress callback.
-        lastProgressReported = -1
-        IPC.send(.modelProgress(fraction: 0, message: "Starting download"))
-        let modelURL = try await WhisperKit.download(
-            variant: name,
-            downloadBase: baseURL,
-            useBackgroundSession: false,
-            from: "argmaxinc/whisperkit-coreml",
-            token: nil
-        ) { [weak self] progress in
-            self?.reportDownloadProgress(progress)
-        }
-
-        Logger.log("download complete -> \(modelURL.path)")
         try validateModel(at: modelURL)
-        IPC.send(.modelProgress(fraction: 1.0, message: "Loading model"))
+        IPC.send(.modelProgress(name: name, fraction: 1, message: "Loading model"))
 
-        // 2. Load from the resolved folder.
         let config = WhisperKitConfig(
             model: name,
             downloadBase: baseURL,
@@ -109,12 +88,11 @@ final class Transcriber {
             verbose: false,
             prewarm: true,
             load: true,
-            download: true,
+            download: false,
             useBackgroundDownloadSession: false
         )
         self.pipe = try await WhisperKit(config)
         Logger.log("model loaded")
-        IPC.send(.modelLoaded(name: name))
     }
 
     private func resetIncompleteModelIfNeeded(at modelURL: URL) throws {
@@ -144,17 +122,6 @@ final class Transcriber {
         requiredModelEntries.filter { entry in
             !FileManager.default.fileExists(atPath: modelURL.appendingPathComponent(entry).path)
         }
-    }
-
-    private func reportDownloadProgress(_ progress: Progress) {
-        let fraction = progress.fractionCompleted
-        // Throttle to ~50 events across the download.
-        if fraction - lastProgressReported < 0.02 && fraction < 1.0 {
-            return
-        }
-        lastProgressReported = fraction
-        let message = progress.localizedDescription ?? "Downloading…"
-        IPC.send(.modelProgress(fraction: fraction, message: message))
     }
 
     struct Result {

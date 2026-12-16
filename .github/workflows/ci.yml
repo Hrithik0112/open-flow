@@ -1,0 +1,27 @@
+name: macOS checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build:landing
+      - run: swift test --package-path apps/sidecar --only-use-versions-from-resolved-file
+      - run: pnpm package:mac --dir -c.mac.identity=null
+      - run: node scripts/check-mac-package.mjs apps/desktop/release/mac-arm64/open-flow.app

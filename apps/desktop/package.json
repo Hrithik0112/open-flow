@@ -1,14 +1,16 @@
 {
   "name": "@open-flow/desktop",
   "version": "0.0.1",
+  "description": "Local dictation for macOS",
+  "author": "open-flow contributors",
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "package": "electron-vite build && electron-builder --mac --arm64",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "package": "bash ../../scripts/build-sidecar.sh && electron-vite build && electron-builder --mac --arm64 --publish never",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "lint": "eslint src --ext .ts,.tsx"
   },

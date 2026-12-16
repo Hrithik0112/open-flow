@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import {
@@ -36,14 +36,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = path + '.tmp';
   writeFileSync(tmp, JSON.stringify(value, null, 2));
-  writeFileSync(path, JSON.stringify(value, null, 2));
-  try {
-    // Best-effort cleanup; in practice writeFileSync to path is fine on macOS.
-    const fs = require('node:fs');
-    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-  } catch {
-    // ignore
-  }
+  renameSync(tmp, path);
 }
 
 export function loadSettings(): Settings {

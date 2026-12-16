@@ -542,10 +542,6 @@ h1 span {
   display: block;
   width: fit-content;
 }
-.setup-copy .small-note {
-  font-size: 12px;
-  max-width: 330px;
-}
 .terminal {
   background: #192820;
   color: #dcebe1;
@@ -705,9 +701,6 @@ h1 span {
   .setup,
   .faq {
     grid-template-columns: 1fr;
-  }
-  .setup-copy .small-note {
-    max-width: 450px;
   }
   .setup-copy h2 br {
     display: none;

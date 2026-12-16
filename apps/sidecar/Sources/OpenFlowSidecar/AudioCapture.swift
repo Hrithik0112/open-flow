@@ -6,35 +6,52 @@ final class AudioCapture {
 
     private let engine = AVAudioEngine()
     private var converter: AVAudioConverter?
+    private let bufferLock = NSLock()
     private var buffer: [Float] = []
-    private var maxSeconds: Int = 60
+    private var levelCounter = 0
+    private var maxFrames = 60 * Int(AudioCapture.targetSampleRate)
     private var isRunning = false
     var onLevels: ((Double) -> Void)?
-    var onMaxDurationReached: (() -> Void)?
 
     func setMaxSeconds(_ seconds: Int) {
-        self.maxSeconds = max(1, seconds)
+        bufferLock.lock()
+        defer { bufferLock.unlock() }
+        maxFrames = min(max(1, seconds), 3600) * Int(Self.targetSampleRate)
+        if buffer.count > maxFrames {
+            buffer.removeLast(buffer.count - maxFrames)
+        }
     }
 
     func start() throws {
         guard !isRunning else { return }
-        buffer.removeAll(keepingCapacity: true)
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
-        guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                                sampleRate: AudioCapture.targetSampleRate,
                                                channels: 1,
                                                interleaved: false) else {
             throw NSError(domain: "open-flow", code: 1, userInfo: [NSLocalizedDescriptionKey: "bad output format"])
         }
-        converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+            throw NSError(domain: "open-flow", code: 1, userInfo: [NSLocalizedDescriptionKey: "The microphone format is unsupported."])
+        }
+        self.converter = converter
 
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] (pcm, _) in
             self?.handleInput(pcm: pcm, outputFormat: outputFormat)
         }
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            bufferLock.lock()
+            buffer.removeAll()
+            bufferLock.unlock()
+            throw error
+        }
         isRunning = true
     }
 
@@ -43,6 +60,8 @@ final class AudioCapture {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         isRunning = false
+        bufferLock.lock()
+        defer { bufferLock.unlock() }
         let drained = buffer
         buffer.removeAll(keepingCapacity: false)
         return drained
@@ -73,16 +92,17 @@ final class AudioCapture {
         if let data = out.floatChannelData?.pointee {
             let frames = Int(out.frameLength)
             let appended = UnsafeBufferPointer(start: data, count: frames)
-            buffer.append(contentsOf: appended)
+            bufferLock.lock()
+            buffer.append(contentsOf: appended.prefix(maxFrames - buffer.count))
+            levelCounter = (levelCounter + 1) % 4
+            let reportLevels = levelCounter == 0
+            bufferLock.unlock()
 
+            guard reportLevels else { return }
             var sum: Float = 0
             for v in appended { sum += v * v }
             let rms = frames > 0 ? sqrt(sum / Float(frames)) : 0
             onLevels?(Double(rms))
-
-            if buffer.count >= Int(AudioCapture.targetSampleRate) * maxSeconds {
-                onMaxDurationReached?()
-            }
         }
     }
 }
