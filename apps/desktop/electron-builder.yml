@@ -1,0 +1,32 @@
+appId: com.openflow.dictation
+productName: open-flow
+artifactName: open-flow-${version}-${arch}.${ext}
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - open-flow-sidecar
+      - swift-crypto_Crypto.bundle/**/*
+      - swift-transformers_Hub.bundle/**/*
+  - from: resources/tray-template.png
+    to: tray/tray-template.png
+  - from: resources/tray-template@2x.png
+    to: tray/tray-template@2x.png
+mac:
+  target: dmg
+  category: public.app-category.productivity
+  minimumSystemVersion: '13.0'
+  # App artwork comes from ../landing/public/favicon.svg.
+  icon: resources/app.icns
+  hardenedRuntime: true
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  binaries:
+    - Contents/Resources/bin/open-flow-sidecar
+  extendInfo:
+    NSMicrophoneUsageDescription: open-flow uses the microphone to record your dictation and transcribe it on this Mac.

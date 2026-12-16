@@ -11,14 +11,14 @@ enum IPC {
     private static let stdoutQueue = DispatchQueue(label: "open-flow.ipc.stdout")
 
     static func send(_ msg: Incoming) {
-        do {
-            let data = try encoder.encode(msg)
-            stdoutQueue.async {
+        stdoutQueue.async {
+            do {
+                let data = try encoder.encode(msg)
                 FileHandle.standardOutput.write(data)
                 FileHandle.standardOutput.write(Data([0x0A]))
+            } catch {
+                Logger.error("encode failed: \(error)")
             }
-        } catch {
-            Logger.error("encode failed: \(error)")
         }
     }
 

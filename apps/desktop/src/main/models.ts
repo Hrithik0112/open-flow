@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir, modelsDir } from './paths.js';
-import type { WhisperModelId } from '@open-flow/shared';
+import type { ModelStatus, WhisperModelId } from '@open-flow/shared';
 
 export interface ModelManifestEntry {
   id: WhisperModelId;
@@ -30,6 +30,16 @@ export const MODEL_MANIFEST: ModelManifestEntry[] = [
     description: 'Best accuracy, noticeably slower.',
   },
 ];
+
+let status: ModelStatus | undefined;
+
+export function getModelStatus(id: WhisperModelId): ModelStatus {
+  return status?.id === id ? status : { id, state: 'missing' };
+}
+
+export function setModelStatus(next: ModelStatus): void {
+  status = next;
+}
 
 // WhisperKit (via swift-transformers Hub API) downloads under
 // <downloadBase>/models/argmaxinc/whisperkit-coreml/<variant>/

@@ -1,8 +1,16 @@
-import type { DictionaryRule, HotkeyBinding, Settings } from './settings.js';
+import type { DictionaryRule, HotkeyBinding, Settings, WhisperModelId } from './settings.js';
+
+export type ModelStatus = { id: WhisperModelId } & (
+  | { state: 'missing' | 'ready' }
+  | { state: 'loading'; fraction: number; message: string }
+  | { state: 'error'; message: string }
+);
 
 export type Outgoing =
-  | { type: 'init'; id?: string; settings: Settings; dictionary: DictionaryRule[]; modelName: string; downloadBase: string }
+  | { type: 'init'; id?: string; settings: Settings; dictionary: DictionaryRule[]; modelName: string; downloadBase: string; paused?: boolean }
   | { type: 'setHotkey'; id?: string; hotkey: HotkeyBinding }
+  | { type: 'setRecordingLimit'; seconds: number }
+  | { type: 'setPaused'; paused: boolean }
   | { type: 'setDictionary'; id?: string; rules: DictionaryRule[] }
   | { type: 'loadModel'; id?: string; modelName: string; downloadBase: string }
   | { type: 'injectText'; id?: string; text: string }
@@ -18,6 +26,7 @@ export type Incoming =
   | { type: 'hotkey.released'; at: number }
   | { type: 'recording.levels'; rms: number }
   | { type: 'recording.maxDurationReached' }
+  | { type: 'recording.cancelled' }
   | {
       type: 'transcribe.complete';
       text: string;
@@ -25,9 +34,11 @@ export type Incoming =
       language: string;
       durationMs: number;
       bundleId: string | null;
+      model: string;
     }
-  | { type: 'model.progress'; fraction: number; message: string }
+  | { type: 'model.progress'; name: string; fraction: number; message: string }
   | { type: 'model.loaded'; name: string }
+  | { type: 'model.failed'; name: string; message: string }
   | { type: 'model.missing'; wanted: string }
   | {
       type: 'permissions';

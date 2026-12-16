@@ -12,15 +12,19 @@ export class Sidecar extends EventEmitter {
   private stdoutBuf = '';
   private stderrBuf = '';
   private shuttingDown = false;
+  private ready = false;
   private restartDelay = RESTART_DELAY_MS;
 
   start(): void {
+    if (this.child || this.shuttingDown) return;
     const binary = sidecarBinaryPath();
     if (!existsSync(binary)) {
       this.emit('fatal', new Error(`Sidecar binary missing at ${binary}. Run \`pnpm build:sidecar\`.`));
       return;
     }
-    this.shuttingDown = false;
+    this.stdoutBuf = '';
+    this.stderrBuf = '';
+    const startedAt = Date.now();
     const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'pipe'] });
     this.child = child;
 
@@ -29,19 +33,22 @@ export class Sidecar extends EventEmitter {
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => this.handleStderr(chunk));
 
-    child.on('exit', (code, signal) => {
-      this.emit('exit', { code, signal });
+    child.on('close', (code, signal) => {
       this.child = null;
+      this.ready = false;
+      this.emit('exit', { code, signal });
+      if (Date.now() - startedAt >= MAX_RESTART_DELAY_MS) this.restartDelay = RESTART_DELAY_MS;
       if (!this.shuttingDown) this.scheduleRestart();
     });
 
     child.on('error', (err) => this.emit('childError', err));
-    this.restartDelay = RESTART_DELAY_MS;
+    child.stdin.on('error', (err) => this.emit('childError', err));
   }
 
-  send(msg: Outgoing): void {
-    if (!this.child || this.child.stdin.destroyed) return;
+  send(msg: Outgoing): boolean {
+    if (!this.ready || !this.child?.stdin.writable) return false;
     this.child.stdin.write(encode(msg));
+    return true;
   }
 
   shutdown(): void {
@@ -55,8 +62,8 @@ export class Sidecar extends EventEmitter {
       }
       const child = this.child;
       setTimeout(() => {
-        if (!child.killed) child.kill('SIGTERM');
-      }, 1000);
+        if (this.child === child) child.kill('SIGTERM');
+      }, 1000).unref();
     }
   }
 
@@ -67,7 +74,9 @@ export class Sidecar extends EventEmitter {
       const line = this.stdoutBuf.slice(0, idx);
       this.stdoutBuf = this.stdoutBuf.slice(idx + 1);
       const msg = decode(line) as Incoming | null;
-      if (msg) this.emit('message', msg);
+      if (!msg) continue;
+      if (msg.type === 'ready') this.ready = true;
+      this.emit('message', msg);
     }
   }
 

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { DictionaryRule, Settings, WhisperModelId } from '@open-flow/shared';
+import type { DictionaryRule, ModelStatus, Settings, WhisperModelId } from '@open-flow/shared';
 
 const api = {
   settings: {
@@ -16,16 +16,12 @@ const api = {
   },
   models: {
     list: (): Promise<unknown[]> => ipcRenderer.invoke('models:list'),
+    status: (): Promise<ModelStatus> => ipcRenderer.invoke('models:status'),
     install: (id: WhisperModelId): Promise<boolean> => ipcRenderer.invoke('models:install', id),
-    onProgress: (fn: (msg: { fraction: number; message: string }) => void): (() => void) => {
-      const handler = (_e: IpcRendererEvent, msg: { fraction: number; message: string }): void => fn(msg);
-      ipcRenderer.on('model:progress', handler);
-      return () => ipcRenderer.removeListener('model:progress', handler);
-    },
-    onLoaded: (fn: (msg: { name: string }) => void): (() => void) => {
-      const handler = (_e: IpcRendererEvent, msg: { name: string }): void => fn(msg);
-      ipcRenderer.on('model:loaded', handler);
-      return () => ipcRenderer.removeListener('model:loaded', handler);
+    onStatus: (fn: (msg: ModelStatus) => void): (() => void) => {
+      const handler = (_e: IpcRendererEvent, msg: ModelStatus): void => fn(msg);
+      ipcRenderer.on('model:status', handler);
+      return () => ipcRenderer.removeListener('model:status', handler);
     },
     onError: (fn: (msg: { code: string; message: string }) => void): (() => void) => {
       const handler = (_e: IpcRendererEvent, msg: { code: string; message: string }): void => fn(msg);

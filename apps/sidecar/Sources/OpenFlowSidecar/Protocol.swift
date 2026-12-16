@@ -31,8 +31,10 @@ struct Settings: Codable {
 
 // Messages from Electron main to sidecar.
 enum Outgoing: Decodable {
-    case initial(settings: Settings, dictionary: [DictionaryRule], modelName: String, downloadBase: String)
+    case initial(settings: Settings, dictionary: [DictionaryRule], modelName: String, downloadBase: String, paused: Bool)
     case setHotkey(HotkeyBinding)
+    case setRecordingLimit(Int)
+    case setPaused(Bool)
     case setDictionary([DictionaryRule])
     case loadModel(name: String, downloadBase: String)
     case injectText(String)
@@ -43,7 +45,7 @@ enum Outgoing: Decodable {
     case shutdown
 
     private enum CodingKeys: String, CodingKey {
-        case type, settings, dictionary, modelName, downloadBase, hotkey, rules, text
+        case type, settings, dictionary, modelName, downloadBase, hotkey, rules, text, seconds, paused
     }
 
     init(from decoder: Decoder) throws {
@@ -55,9 +57,14 @@ enum Outgoing: Decodable {
             let dict = try c.decode([DictionaryRule].self, forKey: .dictionary)
             let name = try c.decode(String.self, forKey: .modelName)
             let base = try c.decode(String.self, forKey: .downloadBase)
-            self = .initial(settings: settings, dictionary: dict, modelName: name, downloadBase: base)
+            let paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+            self = .initial(settings: settings, dictionary: dict, modelName: name, downloadBase: base, paused: paused)
         case "setHotkey":
             self = .setHotkey(try c.decode(HotkeyBinding.self, forKey: .hotkey))
+        case "setRecordingLimit":
+            self = .setRecordingLimit(try c.decode(Int.self, forKey: .seconds))
+        case "setPaused":
+            self = .setPaused(try c.decode(Bool.self, forKey: .paused))
         case "setDictionary":
             self = .setDictionary(try c.decode([DictionaryRule].self, forKey: .rules))
         case "loadModel":
@@ -91,9 +98,11 @@ enum Incoming: Encodable {
     case hotkeyReleased(at: Double)
     case recordingLevels(rms: Double)
     case recordingMaxDurationReached
-    case transcribeComplete(text: String, rawText: String, language: String, durationMs: Int, bundleId: String?)
-    case modelProgress(fraction: Double, message: String)
+    case recordingCancelled
+    case transcribeComplete(text: String, rawText: String, language: String, durationMs: Int, bundleId: String?, model: String)
+    case modelProgress(name: String, fraction: Double, message: String)
     case modelLoaded(name: String)
+    case modelFailed(name: String, message: String)
     case modelMissing(wanted: String)
     case permissions(microphone: SidecarPermission, inputMonitoring: SidecarPermission, accessibility: SidecarPermission, binaryPath: String)
     case error(code: String, message: String)
@@ -114,20 +123,28 @@ enum Incoming: Encodable {
             try c.encode(rms, forKey: .init(stringValue: "rms")!)
         case .recordingMaxDurationReached:
             try c.encode("recording.maxDurationReached", forKey: .init(stringValue: "type")!)
-        case .transcribeComplete(let text, let raw, let lang, let dur, let bundleId):
+        case .recordingCancelled:
+            try c.encode("recording.cancelled", forKey: .init(stringValue: "type")!)
+        case .transcribeComplete(let text, let raw, let lang, let dur, let bundleId, let model):
             try c.encode("transcribe.complete", forKey: .init(stringValue: "type")!)
             try c.encode(text, forKey: .init(stringValue: "text")!)
             try c.encode(raw, forKey: .init(stringValue: "rawText")!)
             try c.encode(lang, forKey: .init(stringValue: "language")!)
             try c.encode(dur, forKey: .init(stringValue: "durationMs")!)
             try c.encode(bundleId, forKey: .init(stringValue: "bundleId")!)
-        case .modelProgress(let fraction, let message):
+            try c.encode(model, forKey: .init(stringValue: "model")!)
+        case .modelProgress(let name, let fraction, let message):
             try c.encode("model.progress", forKey: .init(stringValue: "type")!)
+            try c.encode(name, forKey: .init(stringValue: "name")!)
             try c.encode(fraction, forKey: .init(stringValue: "fraction")!)
             try c.encode(message, forKey: .init(stringValue: "message")!)
         case .modelLoaded(let name):
             try c.encode("model.loaded", forKey: .init(stringValue: "type")!)
             try c.encode(name, forKey: .init(stringValue: "name")!)
+        case .modelFailed(let name, let message):
+            try c.encode("model.failed", forKey: .init(stringValue: "type")!)
+            try c.encode(name, forKey: .init(stringValue: "name")!)
+            try c.encode(message, forKey: .init(stringValue: "message")!)
         case .modelMissing(let wanted):
             try c.encode("model.missing", forKey: .init(stringValue: "type")!)
             try c.encode(wanted, forKey: .init(stringValue: "wanted")!)

@@ -34,7 +34,7 @@ flowchart TD
     Sidecar -->|"Dictionary replacements, clipboard paste"| Target
 ```
 
-When you release the hotkey, the sidecar transcribes the recording, applies dictionary replacements, and pastes the result using the clipboard and a simulated Command-V. It then restores the previous clipboard contents. Electron receives the transcript and saves it if history is enabled.
+When you release the hotkey, the sidecar transcribes the recording and applies dictionary replacements. It pastes into the original text field if that field is still focused. The sidecar restores the previous clipboard contents if the clipboard has stayed unchanged since it wrote the transcript. Electron saves completed transcripts if history is enabled.
 
 The landing page is a separate Vite app in the same pnpm workspace.
 
@@ -43,6 +43,7 @@ The landing page is a separate Vite app in the same pnpm workspace.
 - Apple Silicon Mac with macOS 13 or newer.
 - Node.js 22 (22.12.0 or newer) and pnpm 10.33.3 (the versions specified by the workspace).
 - Swift 5.10 or newer to build the sidecar.
+- Xcode with XCTest to run the Swift tests.
 
 ## Setup
 
@@ -77,11 +78,33 @@ pnpm typecheck        # check TypeScript
 pnpm test             # run workspace tests
 ```
 
-Run the Swift tests separately:
+Run the Swift tests separately with Xcode selected:
 
 ```sh
-swift test --package-path apps/sidecar
+swift test --package-path apps/sidecar --only-use-versions-from-resolved-file
 ```
+
+## macOS packaging and release
+
+Build and check an unsigned app on Apple Silicon:
+
+```sh
+pnpm package:mac --dir -c.mac.identity=null
+node scripts/check-mac-package.mjs apps/desktop/release/mac-arm64/open-flow.app
+```
+
+For distribution, install a **Developer ID Application** certificate and save your Apple notarization credentials to a keychain profile with `xcrun notarytool store-credentials`. Then run:
+
+```sh
+APPLE_KEYCHAIN_PROFILE=open-flow pnpm release:mac
+```
+
+The release command builds, signs, and notarizes `open-flow.app` and the versioned Apple Silicon DMG in `apps/desktop/release/`. Before uploading the DMG to GitHub Releases, install it under a clean macOS user account. Check the oldest supported macOS version and a current one.
+
+- Launch from Applications. Grant Microphone, Input Monitoring, and Accessibility from Setup. Check that granting Input Monitoring enables the hotkey during setup.
+- Download the first model, quit, disconnect from the network, and relaunch. Dictate into TextEdit and a browser field. Try both hotkey modes, pause and resume, the recording limit, and the HUD setting.
+- Switch models and check that the selected model is used after relaunch. Try an interrupted download and retry from Settings.
+- Change the focused field before transcription finishes and check that it receives no paste. Copy something new while the app is restoring the clipboard and check that the new copy survives. Confirm history follows its setting and that saved entries can be deleted.
 
 ## Landing page deployment (Vercel)
 

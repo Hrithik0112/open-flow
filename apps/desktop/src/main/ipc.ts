@@ -7,17 +7,41 @@ import {
   deleteHistory,
   listHistory,
 } from './store.js';
-import { MODEL_MANIFEST, downloadBase, isModelInstalled } from './models.js';
+import { MODEL_MANIFEST, downloadBase, getModelStatus, isModelInstalled, setModelStatus } from './models.js';
 import { getStatus, openSettingsPane, promptAccessibility, requestMicrophone } from './permissions.js';
 import { openRoute } from './windows.js';
 import type { DictionaryRule, Settings, WhisperModelId } from '@open-flow/shared';
 import type { Sidecar } from './sidecar.js';
+import { hideHud } from './hud.js';
+import type { ModelStatus } from '@open-flow/shared';
+
+export function publishModelStatus(status: ModelStatus): void {
+  setModelStatus(status);
+  forwardSidecarEventToRenderers('model:status', status);
+}
+
+export function loadModel(sidecar: Sidecar, id: WhisperModelId): void {
+  if (sidecar.send({ type: 'loadModel', modelName: id, downloadBase: downloadBase() })) {
+    publishModelStatus({ id, state: 'loading', fraction: 0, message: 'Preparing model…' });
+  } else {
+    publishModelStatus({ id, state: 'error', message: 'The dictation helper is unavailable. Try again in a moment.' });
+  }
+}
 
 export function registerRendererIpc(sidecar: Sidecar): void {
   ipcMain.handle('settings:load', () => loadSettings());
   ipcMain.handle('settings:save', (_e: IpcMainInvokeEvent, settings: Settings) => {
-    saveSettings(settings);
-    sidecar.send({ type: 'setHotkey', hotkey: settings.hotkey });
+    const previous = loadSettings();
+    // Model changes are handled by models:install so they always start a load.
+    saveSettings({ ...settings, model: previous.model });
+    const { hotkey } = settings;
+    if (hotkey.keycode !== previous.hotkey.keycode || hotkey.modifiers !== previous.hotkey.modifiers || hotkey.mode !== previous.hotkey.mode) {
+      sidecar.send({ type: 'setHotkey', hotkey });
+    }
+    if (settings.maxRecordingSeconds !== previous.maxRecordingSeconds) {
+      sidecar.send({ type: 'setRecordingLimit', seconds: settings.maxRecordingSeconds });
+    }
+    if (!settings.showRecordingHud) hideHud();
     return true;
   });
 
@@ -34,9 +58,14 @@ export function registerRendererIpc(sidecar: Sidecar): void {
   ipcMain.handle('models:list', () =>
     MODEL_MANIFEST.map((m) => ({ ...m, installed: isModelInstalled(m.id) })),
   );
+  ipcMain.handle('models:status', () => getModelStatus(loadSettings().model));
 
   ipcMain.handle('models:install', (_e: IpcMainInvokeEvent, id: WhisperModelId) => {
-    sidecar.send({ type: 'loadModel', modelName: id, downloadBase: downloadBase() });
+    if (!MODEL_MANIFEST.some((model) => model.id === id)) return false;
+    const current = getModelStatus(id);
+    if (current.state === 'loading' || current.state === 'ready') return true;
+    saveSettings({ ...loadSettings(), model: id });
+    loadModel(sidecar, id);
     return true;
   });
 
@@ -50,10 +79,7 @@ export function registerRendererIpc(sidecar: Sidecar): void {
     openSettingsPane(kind);
     return true;
   });
-  ipcMain.handle('sidecar:permissions:check', () => {
-    sidecar.send({ type: 'permissions.check' });
-    return true;
-  });
+  ipcMain.handle('sidecar:permissions:check', () => sidecar.send({ type: 'permissions.check' }));
   ipcMain.handle('sidecar:permissions:requestMicrophone', () => {
     sidecar.send({ type: 'permissions.requestMicrophone' });
     return true;

@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useState } from 'react';
 import type { WhisperModelId } from '@open-flow/shared';
+import { useModelStatus } from '../useModelStatus.js';
 
 interface ModelEntry {
   id: WhisperModelId;
@@ -24,9 +25,7 @@ interface ProgressState {
 export function Onboarding(): JSX.Element {
   const [perms, setPerms] = useState<SidecarPermissions | null>(null);
   const [models, setModels] = useState<ModelEntry[]>([]);
-  const [installing, setInstalling] = useState<WhisperModelId | null>(null);
-  const [progress, setProgress] = useState<ProgressState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const modelStatus = useModelStatus();
 
   async function refreshModels(): Promise<void> {
     const m = (await window.openFlow.models.list()) as ModelEntry[];
@@ -35,39 +34,32 @@ export function Onboarding(): JSX.Element {
 
   useEffect(() => {
     void refreshModels();
-    void window.openFlow.sidecarPermissions.check();
     const offPerms = window.openFlow.sidecarPermissions.onUpdate((p) => {
       setPerms(p);
     });
-    const offProgress = window.openFlow.models.onProgress((p) => {
-      setProgress(p);
-      setError(null);
-    });
-    const offLoaded = window.openFlow.models.onLoaded(() => {
-      setInstalling(null);
-      setProgress(null);
-      setError(null);
-      void refreshModels();
-    });
-    const offError = window.openFlow.models.onError((e) => {
-      setInstalling(null);
-      setError(e.message);
-    });
+    const check = (): void => { void window.openFlow.sidecarPermissions.check(); };
+    check();
+    window.addEventListener('focus', check);
     return () => {
       offPerms();
-      offProgress();
-      offLoaded();
-      offError();
+      window.removeEventListener('focus', check);
     };
   }, []);
 
-  if (!perms) return <div className="page page-onboarding">Checking setup...</div>;
+  if (!perms) {
+    return (
+      <div className="page page-onboarding" role="status">
+        {modelStatus?.state === 'error' ? modelStatus.message : 'Checking setup…'}
+      </div>
+    );
+  }
 
-  const defaultModel = models.find((m) => m.id === 'openai_whisper-base.en');
+  const selectedModel = models.find((m) => m.id === modelStatus?.id);
+  const modelReady = modelStatus?.state === 'ready';
   const grantedCount = [perms.microphone, perms.inputMonitoring, perms.accessibility].filter(
     (status) => status === 'granted',
   ).length;
-  const completedSteps = grantedCount + (defaultModel?.installed ? 1 : 0);
+  const completedSteps = grantedCount + (modelReady ? 1 : 0);
   const setupComplete = completedSteps === 4;
   const ringStyle = { '--setup-progress': `${completedSteps * 25}%` } as CSSProperties;
 
@@ -115,18 +107,13 @@ export function Onboarding(): JSX.Element {
         />
       </section>
 
-      {defaultModel && (
+      {selectedModel && (
         <ModelStep
-          model={defaultModel}
-          installing={installing === defaultModel.id}
-          progress={installing === defaultModel.id ? progress : null}
-          error={error}
-          onStart={async () => {
-            setInstalling(defaultModel.id);
-            setProgress({ fraction: 0, message: 'Starting…' });
-            setError(null);
-            await window.openFlow.models.install(defaultModel.id);
-          }}
+          model={selectedModel}
+          ready={modelReady}
+          progress={modelStatus?.state === 'loading' ? modelStatus : null}
+          error={modelStatus?.state === 'error' ? modelStatus.message : null}
+          onStart={() => void window.openFlow.models.install(selectedModel.id)}
         />
       )}
 
@@ -181,12 +168,12 @@ function PermissionStep(props: {
 
 function ModelStep(props: {
   model: ModelEntry;
-  installing: boolean;
+  ready: boolean;
   progress: ProgressState | null;
   error: string | null;
   onStart: () => void | Promise<void>;
 }): JSX.Element {
-  const { model, installing, progress, error } = props;
+  const { model, ready, progress, error } = props;
   const pct = progress ? Math.min(100, Math.round(progress.fraction * 100)) : null;
 
   return (
@@ -195,11 +182,11 @@ function ModelStep(props: {
         <div className="eyebrow">Local speech model</div>
         <h2>{model.displayName}</h2>
         <p>
-          {model.installed
+          {ready
             ? 'Installed and ready.'
             : `One-time download, about ${model.approxSizeMb} MB.`}
         </p>
-        {installing && progress && (
+        {progress && (
           <div className="model-progress">
             <div className="small">
               {progress.message} {pct !== null ? `${pct}%` : ''}
@@ -209,8 +196,8 @@ function ModelStep(props: {
         )}
         {error && <div className="error small">{error}</div>}
       </div>
-      <button onClick={() => void props.onStart()} disabled={model.installed || installing}>
-        {model.installed ? 'Installed' : installing ? 'Installing…' : 'Install'}
+      <button onClick={() => void props.onStart()} disabled={ready || !!progress}>
+        {ready ? 'Ready' : progress ? 'Setting up…' : error ? 'Retry' : 'Set up model'}
       </button>
     </section>
   );

@@ -12,10 +12,12 @@ export interface TrayCallbacks {
 }
 
 export function createTray(cb: TrayCallbacks): Tray {
-  const iconPath = join(app.getAppPath(), 'resources', 'tray-template.png');
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'tray', 'tray-template.png')
+    : join(app.getAppPath(), 'resources', 'tray-template.png');
   const image = nativeImage.createFromPath(iconPath);
   image.setTemplateImage(true);
-  const tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image);
+  const tray = new Tray(image);
   tray.setToolTip('open-flow');
   rebuild(tray, cb);
   return tray;

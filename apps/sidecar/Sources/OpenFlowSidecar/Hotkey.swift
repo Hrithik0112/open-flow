@@ -19,14 +19,19 @@ final class HotkeyMonitor {
 
     func update(binding: HotkeyBinding) {
         self.binding = binding
-        self.isHeld = false
-        if binding.mode == .toggle && toggleActive {
-            toggleActive = false
-            handler(false)
-        }
+        isHeld = false
+        resetToggle()
+    }
+
+    func resetToggle() {
+        toggleActive = false
     }
 
     func start() {
+        if let eventTap {
+            CGEvent.tapEnable(tap: eventTap, enable: true)
+            return
+        }
         let mask: CGEventMask =
             (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.keyUp.rawValue) |
@@ -64,6 +69,8 @@ final class HotkeyMonitor {
     }
 
     func stop() {
+        isHeld = false
+        resetToggle()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
@@ -75,6 +82,10 @@ final class HotkeyMonitor {
     }
 
     private func handle(type: CGEventType, event: CGEvent) {
+        if type == .tapDisabledByTimeout, let eventTap {
+            CGEvent.tapEnable(tap: eventTap, enable: true)
+            return
+        }
         // Modifier keys arrive as flagsChanged events. Non-modifier keys as keyDown/keyUp.
         let modifierKeycodes: Set<Int> = [54, 55, 56, 58, 59, 60, 61, 62, 63]
         let isModifierKey = modifierKeycodes.contains(binding.keycode)
@@ -86,22 +97,18 @@ final class HotkeyMonitor {
                 handleEdge(pressed: down)
             }
         } else if !isModifierKey && (type == .keyDown || type == .keyUp) {
-            if keycode == binding.keycode {
+            if keycode == binding.keycode && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 handleEdge(pressed: type == .keyDown)
             }
         }
     }
 
     private func handleEdge(pressed: Bool) {
+        guard pressed != isHeld else { return }
+        isHeld = pressed
         switch binding.mode {
         case .pushToTalk:
-            if pressed && !isHeld {
-                isHeld = true
-                handler(true)
-            } else if !pressed && isHeld {
-                isHeld = false
-                handler(false)
-            }
+            handler(pressed)
         case .toggle:
             if pressed {
                 toggleActive.toggle()

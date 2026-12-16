@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Settings as SettingsT, WhisperModelId } from '@open-flow/shared';
 import { SUPPORTED_KEYS, describeRejection, labelForKeycode, lookupBrowserKey } from '../keycodes.js';
+import { useModelStatus } from '../useModelStatus.js';
 
 interface ModelEntry {
   id: WhisperModelId;
@@ -13,6 +14,8 @@ interface ModelEntry {
 export function Settings(): JSX.Element {
   const [settings, setSettings] = useState<SettingsT | null>(null);
   const [models, setModels] = useState<ModelEntry[]>([]);
+  const [recordingLimit, setRecordingLimit] = useState<string>();
+  const modelStatus = useModelStatus();
 
   useEffect(() => {
     void (async () => {
@@ -63,15 +66,24 @@ export function Settings(): JSX.Element {
           <small>Local transcription model used by the sidecar.</small>
         </label>
         <select
-          value={settings.model}
-          onChange={(e) => void save({ ...settings, model: e.target.value as WhisperModelId })}
+          value={modelStatus?.id ?? settings.model}
+          onChange={(e) => void window.openFlow.models.install(e.target.value as WhisperModelId)}
         >
           {models.map((m) => (
             <option key={m.id} value={m.id}>
-              {m.displayName} ({m.approxSizeMb} MB) {m.installed ? '✓' : '— download required'}
+              {m.displayName} ({m.approxSizeMb} MB)
             </option>
           ))}
         </select>
+        {modelStatus?.state === 'loading' && (
+          <p role="status">{modelStatus.message} {Math.round(modelStatus.fraction * 100)}%</p>
+        )}
+        {modelStatus?.state === 'error' && <p role="alert" className="error">{modelStatus.message}</p>}
+        {modelStatus && (modelStatus.state === 'missing' || modelStatus.state === 'error') && (
+          <button onClick={() => void window.openFlow.models.install(modelStatus.id)}>
+            {modelStatus.state === 'error' ? 'Retry model setup' : 'Set up model'}
+          </button>
+        )}
       </div>
 
       <div className="settings-card">
@@ -80,11 +92,21 @@ export function Settings(): JSX.Element {
           <small>Stops runaway recordings automatically.</small>
         </label>
         <input
-          type="text"
-          value={String(settings.maxRecordingSeconds)}
-          onChange={(e) => {
-            const n = Number.parseInt(e.target.value, 10);
-            if (Number.isFinite(n) && n > 0) void save({ ...settings, maxRecordingSeconds: n });
+          type="number"
+          min={1}
+          max={3600}
+          aria-label="Maximum recording length in seconds"
+          value={recordingLimit ?? settings.maxRecordingSeconds}
+          onChange={(e) => setRecordingLimit(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          onBlur={(e) => {
+            const seconds = e.currentTarget.valueAsNumber;
+            setRecordingLimit(undefined);
+            if (Number.isInteger(seconds) && seconds >= 1 && seconds <= 3600 && seconds !== settings.maxRecordingSeconds) {
+              void save({ ...settings, maxRecordingSeconds: seconds });
+            }
           }}
         />
       </div>

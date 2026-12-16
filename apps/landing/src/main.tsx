@@ -170,16 +170,12 @@ function Setup(): JSX.Element {
           <br />A little less typing.
         </h2>
         <p>Built for Apple Silicon. At home on macOS 13 and later.</p>
-        <a className="button primary" href={`${REPO}#setup`}>
-          Get the source on GitHub
+        <a className="button primary" href={`${REPO}/releases`}>
+          Check macOS releases
         </a>
-        <a className="text-link" href={`${REPO}/releases`}>
-          Check available releases
+        <a className="text-link" href={`${REPO}#setup`}>
+          Build from source
         </a>
-        <p className="small-note">
-          Packaged downloads depend on release availability. You can build and run the app from
-          source.
-        </p>
       </div>
       <div className="setup-details">
         <div className="terminal">
